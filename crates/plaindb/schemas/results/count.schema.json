@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "count",
+  "type": "object",
+  "properties": {
+    "count": { "type": "integer", "minimum": 0 },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "value": {},
+          "count": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["value", "count"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["count"],
+  "additionalProperties": false
+}
