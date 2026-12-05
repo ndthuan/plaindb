@@ -22,6 +22,21 @@ Or in an MCP client configuration file:
 }
 ```
 
+An agent on another machine starts the server on the store's machine over ssh, so the store stays in one place and nothing is synced. The ssh login must work without a prompt, and the path of `plaindb` is best given in full, since a command run over ssh may not see the login shell's `PATH`:
+
+```
+{
+  "mcpServers": {
+    "plaindb": {
+      "command": "ssh",
+      "args": ["store-host.example.com", "/usr/local/bin/plaindb", "mcp", "--store", "/path/to/store", "--actor", "agent-1"]
+    }
+  }
+}
+```
+
+`--actor` names the agent in every commit the server makes, as the `Plaindb-Actor` trailer that `plaindb history` shows; give each agent its own name. It is a label the caller chooses, not a proof of who it is.
+
 The tools are `plaindb_status`, `plaindb_list_dbs`, `plaindb_list_collections`, `plaindb_get_schema`, `plaindb_list_indexes`, `plaindb_get`, `plaindb_find`, `plaindb_count`, `plaindb_distinct`, `plaindb_history`, `plaindb_get_file`, `plaindb_doctor`, `plaindb_validate`, `plaindb_insert`, `plaindb_put`, `plaindb_patch`, `plaindb_delete`, `plaindb_tx`, `plaindb_put_file`, `plaindb_delete_file`, `plaindb_create_db`, `plaindb_create_collection`, `plaindb_set_schema`, `plaindb_add_index`, `plaindb_drop_index`, `plaindb_commit` and `plaindb_push`. A result is the `result` object of the matching command with `--json`; a failure is its `error` object and sets `isError`. Each is returned twice, as JSON text and as `structuredContent`. A call with an argument the tool does not know is refused as the JSON-RPC error `invalid_params`, whose message names the argument; every tool's input schema says so with `additionalProperties: false`. Every tool carries the annotations `readOnlyHint`, `destructiveHint` and `openWorldHint`: the tools that read are read-only, the tools that replace or remove something are destructive, and only `plaindb_push` reaches outside the store. `plaindb_push` takes no argument: clearing the mark of a remote that is ahead is left to a person, with `plaindb push --reset-remote-ahead`.
 
 Attached files travel as standard base64: `plaindb_put_file` takes `db`, `collection`, `id`, `name` and `data_base64`, with optional `mime` and `if_version`, and answers as `file put --json` does; `data_base64` that is not base64 fails with `invalid_document`, and a file over `limits.max_file_bytes` with `limit_exceeded`. `plaindb_get_file` returns `name`, `size`, `sha256`, `mime` and `data_base64`, and refuses a file larger than 1 MiB with `limit_exceeded` so that a reply stays small; `plaindb_delete_file` removes one file. The files of a document are listed in its `_files` field, as `plaindb_get` returns it.
