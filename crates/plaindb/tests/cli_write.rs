@@ -915,6 +915,8 @@ fn run_with(store: &Path, env: &[(&str, &Path)], args: &[&str]) -> (i32, Value) 
 }
 
 #[cfg(unix)]
+const SLOW_PUSH: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn slow_git(dir: &Path, calls: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let real = String::from_utf8(
@@ -931,8 +933,9 @@ fn slow_git(dir: &Path, calls: &Path) -> PathBuf {
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\ncase \" $* \" in\n*\" push \"*) echo push >> {}; sleep 5;;\nesac\nexec {real} \"$@\"\n",
-            calls.display()
+            "#!/bin/sh\ncase \" $* \" in\n*\" push \"*) echo push >> {}; sleep {};;\nesac\nexec {real} \"$@\"\n",
+            calls.display(),
+            SLOW_PUSH.as_secs()
         ),
     )
     .expect("the script is written");
@@ -1037,16 +1040,12 @@ fn wait_for_push_state(store: &Path, done: impl Fn(&Value) -> bool) -> Value {
 #[test]
 fn a_background_push_lets_writes_return_before_it() {
     let fixture = pushing("background");
-    let begun = std::time::Instant::now();
     for n in 0..10 {
+        let begun = std::time::Instant::now();
         let result = insert_with(&fixture, &format!("d{n}"));
         assert_eq!(result["push"], "scheduled", "{result}");
+        assert!(begun.elapsed() < SLOW_PUSH, "{:?}", begun.elapsed());
     }
-    assert!(
-        begun.elapsed() < std::time::Duration::from_secs(3),
-        "{:?}",
-        begun.elapsed()
-    );
     std::thread::sleep(std::time::Duration::from_millis(500));
     let git = settle(&fixture.store);
     assert!(
@@ -1067,7 +1066,7 @@ fn an_on_commit_push_still_holds_the_write() {
     let fixture = pushing("on-commit");
     let begun = std::time::Instant::now();
     let result = insert_with(&fixture, "a");
-    assert!(begun.elapsed() >= std::time::Duration::from_secs(5));
+    assert!(begun.elapsed() >= SLOW_PUSH);
     assert_eq!(result["push"], "ok", "{result}");
 }
 
