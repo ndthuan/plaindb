@@ -22,7 +22,14 @@ Speed was measured with `make bench` on an Apple M2 Pro, 2026-11-26. Each store 
 | `count` over an indexed range | 2.8 ms | 2.8 ms | 2.8 ms |
 | `$text` search | n/a | n/a | 1.1 ms |
 
-The warm open loads the cache and the changes appended to it since it was written, and then stats every file to pick up hand edits. A write appends the files it changed to `.plaindb/index-cache.changes` instead of writing the cache again; the cache is written again once those changes pass an eighth of its size. `plaindb get` reads the one file it names and loads neither. The cache is written without syncing and no measurement writes a document, so the durability setting does not change these numbers.
+The index cache is a pair of files per collection, `.plaindb/index-cache/<db>/<collection>.bin` and `.changes`. The warm open loads every pair and then stats every file to pick up hand edits. A write appends the files it changed to the `.changes` file of their collection instead of writing its cache again; the cache of a collection is written again once those changes pass an eighth of its size, and is left alone while the collection does not change. `plaindb get` reads the one file it names and loads no cache. The cache is written without syncing and no measurement writes a document, so the durability setting does not change these numbers.
+
+The commands `find`, `count`, `distinct`, `collection schema get` and `index list` load only the collection they name: they read its cache and stat its files, whatever the other collections hold. Measured with `make bench` on an Apple M4, 2026-12-24, the open and a `count` of 1,000 JSON documents with the indexes above:
+
+| Measurement | Time |
+| --- | --- |
+| The collection is alone in the store | 9.7 ms |
+| Another collection holds 100,000 documents | 9.7 ms |
 
 ## Memory
 
@@ -46,7 +53,7 @@ The budget at 10,000 documents is 6,600 bytes of heap per document at steady sta
 
 ## Limits
 
-Every document is held decoded in memory, so memory and the time to open a store grow in step with the number of documents: about 9 KiB of resident memory per document at 10,000 documents, and a cold open of 739 ms for 10,000 JSON documents, as in the tables above. Each CLI command opens the store again and pays that open, about 100 ms warm at 10,000 documents. `plaindb mcp` opens the store once and keeps it: each tool call then only looks at the size and modification time of every file to pick up changes made outside it, and the index cache is written when the server stops.
+Every document is held decoded in memory, so memory and the time to open a store grow in step with the number of documents: about 9 KiB of resident memory per document at 10,000 documents, and a cold open of 739 ms for 10,000 JSON documents, as in the tables above. Each CLI command opens the store again and pays that open, about 100 ms warm at 10,000 documents; the commands that read one collection, listed above, pay it for that collection only, and `plaindb get` for one file. `plaindb mcp` opens the store once and keeps it: each tool call then only looks at the size and modification time of every file to pick up changes made outside it, and the index cache is written when the server stops.
 
 A query combines every index that covers a condition: the conditions of an `and` narrow each other, and an `or` uses its indexes when each of its branches has one. `_id` given by equality or `$in` reads only the documents named. The sort keys of every match are read before a page is cut, and only the documents of the page are sorted.
 

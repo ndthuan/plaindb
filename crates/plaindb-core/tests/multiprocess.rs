@@ -252,7 +252,7 @@ fn every_read_during_a_transaction_sees_all_of_it_or_none() {
         let values = values_of(&reader);
         assert_eq!(values.len(), 1, "{values:?}");
         drop(reader);
-        let cached = plaindb_core::cache::load(root).expect("a cache");
+        let cached = plaindb_core::cache::testing::load(root).expect("a cache");
         let cached: std::collections::BTreeSet<i64> = cached.dbs["main"].collections["items"]
             .readable_docs()
             .map(|(_, entry)| entry.doc["v"].as_i64().unwrap())

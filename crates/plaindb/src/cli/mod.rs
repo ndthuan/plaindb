@@ -265,6 +265,14 @@ impl Context {
         Ok(Opened::Kept(store))
     }
 
+    pub fn open_collection_reader(&self, db: &str, collection: &str) -> Result<Opened> {
+        if self.kept.is_some() {
+            return self.open_reader();
+        }
+        let store = Store::open_collection_reader(&self.store, db, collection)?;
+        Ok(Opened::Own(Box::new(store)))
+    }
+
     pub fn checkpoint_kept(&self) {
         let Some(kept) = &self.kept else {
             return;
@@ -302,9 +310,18 @@ fn run(context: &Context, command: Command, json: bool) -> Result<Output> {
             read::get_one(&context.store, &args)
         }
         Command::Get(args) => read::get(&*context.open_reader()?, &args),
-        Command::Find(args) => read::find(&*context.open_reader()?, &args),
-        Command::Count(args) => read::count(&*context.open_reader()?, &args),
-        Command::Distinct(args) => read::distinct(&*context.open_reader()?, &args),
+        Command::Find(args) => read::find(
+            &*context.open_collection_reader(&args.db, &args.coll)?,
+            &args,
+        ),
+        Command::Count(args) => read::count(
+            &*context.open_collection_reader(&args.db, &args.coll)?,
+            &args,
+        ),
+        Command::Distinct(args) => read::distinct(
+            &*context.open_collection_reader(&args.db, &args.coll)?,
+            &args,
+        ),
         Command::History(args) => read::history(&*context.open_reader()?, &args),
         Command::Status => read::status(&*context.open_reader()?),
         Command::Db(DbCommand::List) => read::list_dbs(&*context.open_reader()?),
@@ -312,11 +329,15 @@ fn run(context: &Context, command: Command, json: bool) -> Result<Output> {
             read::list_collections(&*context.open_reader()?, &args)
         }
         Command::Collection(CollectionCommand::Schema(SchemaCommand::Get(args))) => {
-            read::get_schema(&*context.open_reader()?, &args)
+            read::get_schema(
+                &*context.open_collection_reader(&args.db, &args.coll)?,
+                &args,
+            )
         }
-        Command::Index(IndexCommand::List(args)) => {
-            read::list_indexes(&*context.open_reader()?, &args)
-        }
+        Command::Index(IndexCommand::List(args)) => read::list_indexes(
+            &*context.open_collection_reader(&args.db, &args.coll)?,
+            &args,
+        ),
         Command::Doctor(args) => Ok(doctor::run(context, &args)),
         Command::Init(args) => admin::init(context, &args),
         Command::Config(ConfigCommand::Get(args)) => {

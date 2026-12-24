@@ -197,6 +197,19 @@ impl Snapshot {
         }
     }
 
+    pub(crate) fn insert_collection(
+        &mut self,
+        db: &str,
+        name: &str,
+        collection: CollectionSnapshot,
+    ) {
+        let mut db_snapshot = self.dbs.get(db).cloned().unwrap_or_default();
+        db_snapshot
+            .collections
+            .insert_mut(name.to_owned(), collection);
+        self.dbs.insert_mut(db.to_owned(), db_snapshot);
+    }
+
     pub(crate) fn update_collection<T>(
         &mut self,
         db: &str,

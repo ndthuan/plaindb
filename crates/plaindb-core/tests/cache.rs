@@ -4,6 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use plaindb_core::cache;
+use plaindb_core::cache::testing::{
+    cache_path, changes_path, load, stored_generation, usable_at_revision,
+};
 use plaindb_core::scan::full_scan;
 use plaindb_core::{Dir, Doc, Format, IndexSpec, Op, Query, Store, Tx};
 use plaindb_core::{Durability, StoreConfig};
@@ -106,12 +109,12 @@ fn cached_open_matches_a_full_scan() {
     let dir = TempDir::new().unwrap();
     populate(dir.path());
     let reference = full_scan(dir.path()).unwrap();
-    let cached = cache::load(dir.path()).expect("the cache was written");
+    let cached = load(dir.path()).expect("the cache was written");
     assert_eq!(cached.generation, reference.generation);
     let from_cache = Store::open(dir.path()).unwrap();
     let from_cache_answers = answers(&from_cache);
     drop(from_cache);
-    fs::remove_file(dir.path().join(".plaindb").join(cache::CACHE_FILE)).unwrap();
+    cache::discard(dir.path());
     let from_scan = Store::open(dir.path()).unwrap();
     assert_eq!(from_cache_answers, answers(&from_scan));
     let snapshot = from_scan.snapshot();
@@ -127,7 +130,7 @@ fn cached_open_matches_a_full_scan() {
 fn a_hand_edit_after_the_cache_was_written_is_seen() {
     let dir = TempDir::new().unwrap();
     populate(dir.path());
-    assert!(cache::load(dir.path()).is_some());
+    assert!(load(dir.path()).is_some());
     let path = dir.path().join("main/people/d005.json");
     let mut edited: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     edited["email"] = json!("edited-address@example.com");
@@ -152,39 +155,39 @@ fn a_hand_edit_after_the_cache_was_written_is_seen() {
 fn a_truncated_cache_is_ignored_and_replaced() {
     let dir = TempDir::new().unwrap();
     populate(dir.path());
-    let path = dir.path().join(".plaindb").join(cache::CACHE_FILE);
+    let path = cache_file(dir.path());
     let bytes = fs::read(&path).unwrap();
     fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(store.list_ids("main", "notes").unwrap().len(), 60);
     assert_eq!(find(&store, "people", json!({"tags": "t1"})).len(), 15);
-    assert!(cache::load(dir.path()).is_some());
+    assert!(load(dir.path()).is_some());
 }
 
 #[test]
 fn garbage_in_the_cache_is_ignored() {
     let dir = TempDir::new().unwrap();
     populate(dir.path());
-    let path = dir.path().join(".plaindb").join(cache::CACHE_FILE);
+    let path = cache_path(dir.path(), "main", "plans");
     fs::write(&path, b"not a cache at all").unwrap();
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(store.list_ids("main", "plans").unwrap().len(), 60);
-    assert!(cache::load(dir.path()).is_some());
+    assert!(load(dir.path()).is_some());
 }
 
 #[test]
 fn changing_a_meta_file_invalidates_the_cache() {
     let dir = TempDir::new().unwrap();
     populate(dir.path());
-    assert!(cache::load(dir.path()).is_some());
+    assert!(load(dir.path()).is_some());
     let path = dir.path().join("main/people/_meta.json");
     let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     meta["indexes"] = json!([{"field": "n"}]);
     fs::write(&path, serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
-    assert!(cache::load(dir.path()).is_none());
+    assert!(load(dir.path()).is_none());
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(find(&store, "people", json!({"n": 12})).len(), 1);
-    assert!(cache::load(dir.path()).is_some());
+    assert!(load(dir.path()).is_some());
 }
 
 #[test]
@@ -202,11 +205,11 @@ fn a_dropped_store_whose_generation_moved_refreshes_the_cache() {
         .unwrap();
     let generation = store.generation();
     drop(store);
-    assert_eq!(cache::load(dir.path()).unwrap().generation, generation);
+    assert_eq!(load(dir.path()).unwrap().generation, generation);
 }
 
 fn cache_file(root: &Path) -> std::path::PathBuf {
-    root.join(".plaindb").join(cache::CACHE_FILE)
+    cache_path(root, "main", "people")
 }
 
 fn str8_end(bytes: &[u8], at: usize) -> usize {
@@ -252,7 +255,7 @@ fn a_cache_with_a_changed_body_byte_is_ignored() {
         .expect("the address is in the cache");
     bytes[at] = b'v';
     fs::write(&path, &bytes).unwrap();
-    assert!(cache::load(dir.path()).is_none());
+    assert!(load(dir.path()).is_none());
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(
         find(&store, "people", json!({"email": "user7@example.com"})).len(),
@@ -260,21 +263,15 @@ fn a_cache_with_a_changed_body_byte_is_ignored() {
     );
     assert!(find(&store, "people", json!({"email": "vser7@example.com"})).is_empty());
     drop(store);
-    assert!(cache::load(dir.path()).is_some());
+    assert!(load(dir.path()).is_some());
 }
 
 #[test]
 fn a_cache_from_another_decoder_revision_is_ignored() {
     let dir = TempDir::new().unwrap();
     populate(dir.path());
-    assert!(cache::usable_at_revision(
-        dir.path(),
-        cache::DECODER_REVISION
-    ));
-    assert!(!cache::usable_at_revision(
-        dir.path(),
-        cache::DECODER_REVISION + 1
-    ));
+    assert!(usable_at_revision(dir.path(), cache::DECODER_REVISION));
+    assert!(!usable_at_revision(dir.path(), cache::DECODER_REVISION + 1));
 }
 
 #[test]
@@ -284,17 +281,17 @@ fn a_format_one_cache_is_ignored() {
     let path = cache_file(dir.path());
     let old = as_format_one(&fs::read(&path).unwrap());
     fs::write(&path, &old).unwrap();
-    assert!(cache::stored_generation(dir.path()).is_none());
-    assert!(cache::load(dir.path()).is_none());
+    assert!(stored_generation(dir.path(), "main", "people").is_none());
+    assert!(load(dir.path()).is_none());
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(store.list_ids("main", "people").unwrap().len(), 60);
     assert_eq!(find(&store, "notes", json!({"tags": "t1"})).len(), 15);
     drop(store);
-    assert!(cache::load(dir.path()).is_some());
+    assert!(load(dir.path()).is_some());
 }
 
 fn changes_file(root: &Path) -> std::path::PathBuf {
-    root.join(".plaindb").join(cache::CHANGES_FILE)
+    changes_path(root, "main", "people")
 }
 
 fn write_three(root: &Path, body: &str) -> u64 {
@@ -350,11 +347,18 @@ fn a_write_appends_its_changes_and_leaves_the_cache_file_alone() {
     populate(dir.path());
     let whole = fs::read(cache_file(dir.path())).unwrap();
     assert!(!changes_file(dir.path()).exists());
+    let plans = stored_generation(dir.path(), "main", "plans");
     let generation = write_three(dir.path(), "short");
     assert_eq!(fs::read(cache_file(dir.path())).unwrap(), whole);
     assert!(changes_file(dir.path()).exists());
-    assert_eq!(cache::stored_generation(dir.path()), Some(generation));
-    let cached = cache::load(dir.path()).unwrap();
+    for (name, expected) in [
+        ("people", Some(generation)),
+        ("notes", Some(generation)),
+        ("plans", plans),
+    ] {
+        assert_eq!(stored_generation(dir.path(), "main", name), expected);
+    }
+    let cached = load(dir.path()).unwrap();
     assert_eq!(cached.generation, generation);
     let people = &cached.dbs["main"].collections["people"];
     assert!(people.readable("fresh").is_some());
@@ -375,21 +379,21 @@ fn a_write_appends_its_changes_and_leaves_the_cache_file_alone() {
 fn a_damaged_tail_of_the_changes_is_left_out() {
     let dir = TempDir::new().unwrap();
     populate(dir.path());
-    let base = cache::load(dir.path()).unwrap().generation;
+    let base = stored_generation(dir.path(), "main", "people");
     write_three(dir.path(), "short");
     let path = changes_file(dir.path());
     let mut bytes = fs::read(&path).unwrap();
     let last = bytes.len() - 1;
     bytes[last] ^= 0xff;
     fs::write(&path, &bytes).unwrap();
-    assert_eq!(cache::load(dir.path()).unwrap().generation, base);
+    assert_eq!(stored_generation(dir.path(), "main", "people"), base);
     let expected = scanned_answers(dir.path());
     let opened = Store::open(dir.path()).unwrap();
     assert_eq!(answers(&opened), expected);
     let generation = opened.generation();
     drop(opened);
     assert!(!changes_file(dir.path()).exists());
-    assert_eq!(cache::load(dir.path()).unwrap().generation, generation);
+    assert_eq!(load(dir.path()).unwrap().generation, generation);
 }
 
 #[test]
@@ -400,7 +404,7 @@ fn changes_past_their_room_rewrite_the_cache() {
     let generation = write_three(dir.path(), &"long ".repeat(80_000));
     assert_ne!(fs::read(cache_file(dir.path())).unwrap(), whole);
     assert!(!changes_file(dir.path()).exists());
-    assert_eq!(cache::load(dir.path()).unwrap().generation, generation);
+    assert_eq!(load(dir.path()).unwrap().generation, generation);
 }
 
 #[test]
@@ -429,9 +433,9 @@ fn a_store_kept_open_appends_its_changes_as_it_writes() {
             }]))
             .unwrap();
     }
-    let stored = cache::stored_generation(dir.path()).unwrap();
+    let stored = stored_generation(dir.path(), "main", "plans").unwrap();
     assert!(stored > start, "{stored} is past {start}");
-    let cached = cache::load(dir.path()).unwrap();
+    let cached = load(dir.path()).unwrap();
     assert!(
         cached.dbs["main"].collections["plans"]
             .readable("kept200")

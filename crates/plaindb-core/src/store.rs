@@ -20,7 +20,7 @@ use crate::git;
 use crate::journal;
 use crate::lock::WriteLock;
 use crate::names::{validate_collection_name, validate_db_name, validate_id};
-use crate::scan::{self, Lone};
+use crate::scan::{self, Lone, Scope};
 use crate::snapshot::{CollectionSnapshot, InvalidFile, Outcome, Snapshot, Status, Warning};
 use crate::txlog::{FileStamp, TxLog};
 use crate::write::TxResult;
@@ -72,6 +72,7 @@ pub struct Store {
     pub(crate) snapshot: ArcSwap<Snapshot>,
     pub(crate) writer: Mutex<WriterState>,
     pub(crate) reader: bool,
+    scope: Scope,
     last_seen_head: Mutex<Option<git::HeadMark>>,
     cache_mark: Mutex<Option<cache::Mark>>,
 }
@@ -87,19 +88,23 @@ pub(crate) fn child_directories(
     marker: &str,
     valid: fn(&str) -> Result<()>,
 ) -> Result<Vec<String>> {
+    child_directories_where(dir, marker, |name| valid(name).is_ok())
+}
+
+pub(crate) fn child_directories_where(
+    dir: &Path,
+    marker: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(dir).at(dir)? {
         let entry = entry?;
-        if !entry.file_type()?.is_dir() {
-            continue;
-        }
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if valid(&name).is_err() || !entry.path().join(marker).is_file() {
-            continue;
+        if wanted(&name) && entry.file_type()?.is_dir() && entry.path().join(marker).is_file() {
+            names.push(name);
         }
-        names.push(name);
     }
     names.sort();
     Ok(names)
@@ -141,28 +146,17 @@ pub(crate) fn read_config(root: &Path) -> Result<StoreConfig> {
 
 const CACHE_LAG: u64 = 64;
 
-type Opened = (ArcSwap<Snapshot>, Mutex<Option<cache::Mark>>);
-
-fn open_snapshot(root: &Path, timeout: Duration) -> Result<Opened> {
-    let cached = cache::load_mark(root);
-    let (snapshot, unchanged) = scan::whole(root, timeout, || match &cached {
-        Some(cached) => {
-            let current = scan::rescan(root, cached.snapshot())?;
-            let unchanged = cache::same_files(cached.snapshot(), &current);
-            Ok((current, unchanged))
-        }
-        None => Ok((scan::full_scan(root)?, false)),
-    })?;
-    let snapshot = Arc::new(snapshot);
-    let mark = if unchanged {
-        cached
-    } else {
-        cache::save(root, cached.as_ref(), &snapshot).unwrap_or_else(|error| {
-            tracing::debug!("the index cache could not be written: {}", error.message);
-            None
-        })
-    };
-    Ok((ArcSwap::new(snapshot), Mutex::new(mark)))
+fn open_snapshot(
+    root: &Path,
+    timeout: Duration,
+    scope: &Scope,
+) -> Result<(Arc<Snapshot>, cache::Mark)> {
+    let cached = cache::load_mark(root, scope);
+    let snapshot = Arc::new(scan::whole(root, timeout, || {
+        scan::rescan_within(root, cached.snapshot(), scope)
+    })?);
+    let mark = cache::save(root, Some(&cached), &snapshot, scope);
+    Ok((snapshot, mark))
 }
 
 fn lock_timeout(config: &StoreConfig) -> Duration {
@@ -182,13 +176,16 @@ impl Drop for Store {
             tracing::warn!("the checkpoint on close failed: {}", error.message);
         }
         let snapshot = self.snapshot.load_full();
-        if cache::stored_generation(&self.root).is_none_or(|stored| snapshot.generation > stored) {
-            let mark = self
-                .cache_mark
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            let _ = cache::save(&self.root, mark.as_ref(), &snapshot);
+        let mark = self
+            .cache_mark
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if mark
+            .as_ref()
+            .is_none_or(|known| !Arc::ptr_eq(known.snapshot(), &snapshot))
+        {
+            cache::save_newer(&self.root, mark.as_ref(), &snapshot, &self.scope);
         }
     }
 }
@@ -256,6 +253,7 @@ impl Store {
             snapshot,
             writer,
             reader: false,
+            scope: Scope::Whole,
             last_seen_head: Mutex::new(git::head_mark(&root_for_mark)),
             cache_mark: Mutex::new(None),
         };
@@ -276,20 +274,33 @@ impl Store {
             }
         }
         let last_seen_head = Mutex::new(git::head_mark(&root));
-        let (snapshot, cache_mark) = open_snapshot(&root, lock_timeout(&config))?;
+        let (snapshot, mark) = open_snapshot(&root, lock_timeout(&config), &Scope::Whole)?;
         Ok(Self {
             root,
             config: ArcSwap::from_pointee(config),
-            snapshot,
+            snapshot: ArcSwap::new(snapshot),
             writer: Mutex::new(writer),
             reader: false,
+            scope: Scope::Whole,
             last_seen_head,
-            cache_mark,
+            cache_mark: Mutex::new(Some(mark)),
         })
     }
 
     pub fn open_reader(dir: impl AsRef<Path>) -> Result<Self> {
-        let root = dir.as_ref().to_path_buf();
+        Self::open_reader_within(dir.as_ref(), Scope::Whole)
+    }
+
+    pub fn open_collection_reader(
+        dir: impl AsRef<Path>,
+        db: &str,
+        collection: &str,
+    ) -> Result<Self> {
+        Self::open_reader_within(dir.as_ref(), Scope::collection(db, collection))
+    }
+
+    fn open_reader_within(dir: &Path, scope: Scope) -> Result<Self> {
+        let root = dir.to_path_buf();
         let config = read_config(&root)?;
         let writer = WriterState::new(&config);
         if journal::unfinished_count(&root)? > 0 && state_dir_is_writable(&root) {
@@ -307,15 +318,16 @@ impl Store {
             }
         }
         let last_seen_head = Mutex::new(git::head_mark(&root));
-        let (snapshot, cache_mark) = open_snapshot(&root, lock_timeout(&config))?;
+        let (snapshot, mark) = open_snapshot(&root, lock_timeout(&config), &scope)?;
         Ok(Self {
             root,
             config: ArcSwap::from_pointee(config),
-            snapshot,
+            snapshot: ArcSwap::new(snapshot),
             writer: Mutex::new(writer),
             reader: true,
+            scope,
             last_seen_head,
-            cache_mark,
+            cache_mark: Mutex::new(Some(mark)),
         })
     }
 
@@ -358,7 +370,12 @@ impl Store {
         if near {
             return;
         }
-        *mark = cache::save(&self.root, mark.as_ref(), &snapshot).unwrap_or_default();
+        *mark = Some(cache::save(
+            &self.root,
+            mark.as_ref(),
+            &snapshot,
+            &self.scope,
+        ));
     }
 
     pub fn checkpoint(&self) -> Result<()> {
@@ -460,14 +477,7 @@ impl Store {
 
     pub fn rescan(&self) -> Result<()> {
         let head = self.read_head_mark();
-        let current = self.snapshot.load_full();
-        let next = Arc::new(scan::whole(&self.root, self.lock_timeout(), || {
-            scan::rescan(&self.root, &current)
-        })?);
-        self.snapshot.compare_and_swap(&current, next);
-        self.keep_cache_near();
-        self.saw_head(head);
-        Ok(())
+        self.rescan_from(&self.snapshot.load_full(), head)
     }
 
     pub fn refresh_if_moved(&self) -> Result<()> {
@@ -476,13 +486,30 @@ impl Store {
         if scan::read_generation(&self.root)? == current.generation && !self.head_moved(&head) {
             return Ok(());
         }
+        self.rescan_from(&current, head)
+    }
+
+    fn rescan_from(&self, current: &Arc<Snapshot>, head: Option<git::HeadMark>) -> Result<()> {
         let next = Arc::new(scan::whole(&self.root, self.lock_timeout(), || {
-            scan::rescan(&self.root, &current)
+            scan::rescan_within(&self.root, current, &self.scope)
         })?);
-        self.snapshot.compare_and_swap(&current, next);
+        self.snapshot.compare_and_swap(current, next);
         self.keep_cache_near();
         self.saw_head(head);
         Ok(())
+    }
+
+    fn refuse_outside_scope(&self, inside: bool) -> Result<()> {
+        match &self.scope {
+            Scope::Collection { db, collection } if !inside => Err(Error::new(
+                ErrorCode::InvalidQuery,
+                format!("the store was opened for the collection {db}/{collection} only"),
+            )
+            .with_detail("reason", "one_collection")
+            .with_detail("db", db.as_str())
+            .with_detail("collection", collection.as_str())),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn read_head_mark(&self) -> Option<git::HeadMark> {
@@ -515,6 +542,7 @@ impl Store {
     ) -> Result<T> {
         validate_db_name(db)?;
         validate_collection_name(collection)?;
+        self.refuse_outside_scope(self.scope.takes(db, collection))?;
         self.refresh_if_moved()?;
         let snapshot = self.snapshot.load();
         read(snapshot.collection(db, collection)?)
@@ -552,6 +580,7 @@ impl Store {
     }
 
     pub fn status(&self) -> Result<Status> {
+        self.refuse_outside_scope(self.scope == Scope::Whole)?;
         self.refresh_if_moved()?;
         let snapshot = self.snapshot.load();
         let mut status = Status {
