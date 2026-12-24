@@ -534,8 +534,8 @@ fn a_broken_db_file_stops_only_its_own_database() {
     assert!(error.message.contains(&db_file.display().to_string()));
 }
 
-fn cache_file(root: &Path) -> std::path::PathBuf {
-    root.join(".plaindb").join("index-cache.bin")
+fn cache_dir(root: &Path) -> std::path::PathBuf {
+    root.join(".plaindb").join("index-cache")
 }
 
 #[test]
@@ -543,9 +543,9 @@ fn one_document_is_read_without_loading_the_store() {
     let temp = tempfile::tempdir().unwrap();
     drop(json_store(temp.path()));
     fs::write(users(temp.path()).join("bob.json"), "{\"name\": \"Bob\"}").unwrap();
-    let _ = fs::remove_file(cache_file(temp.path()));
+    plaindb_core::discard_index_cache(temp.path());
     let read = Store::read_one(temp.path(), "main", "users", "bob").unwrap();
-    assert!(!cache_file(temp.path()).exists());
+    assert!(!cache_dir(temp.path()).exists());
     let opened = Store::open(temp.path()).unwrap();
     assert_eq!(read, opened.get("main", "users", "bob").unwrap());
     assert_eq!(read.unwrap().0["name"], json!("Bob"));
@@ -604,7 +604,7 @@ fn a_rescan_that_reuses_the_last_one_equals_a_fresh_scan() {
     fs::write(dir.join("bob.json"), "{\"n\": 22}").unwrap();
     fs::write(dir.join("dee.json"), "{\"n\": 4}").unwrap();
     store.rescan().unwrap();
-    let _ = fs::remove_file(cache_file(temp.path()));
+    plaindb_core::discard_index_cache(temp.path());
     let fresh = Store::open(temp.path()).unwrap();
     let reused = store.snapshot();
     let scanned = fresh.snapshot();

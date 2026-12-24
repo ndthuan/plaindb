@@ -60,7 +60,9 @@ pub use git::{
     GitStatus, HistoryEntry, PushOutcome, push_in_background, set_push_program,
 };
 #[cfg(feature = "test-hooks")]
-pub use hooks::{dir_fsync_count, full_flush_count, parallel_item_count, set_git_program};
+pub use hooks::{
+    dir_fsync_count, examined_entry_count, full_flush_count, parallel_item_count, set_git_program,
+};
 pub use jiff::Timestamp;
 pub use jsontext::parse_unique;
 pub use lock::{ReadLock, WriteLock};

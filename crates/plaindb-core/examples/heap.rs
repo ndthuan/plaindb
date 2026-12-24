@@ -1,13 +1,11 @@
 use std::env;
-use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use plaindb_core::cache::CACHE_FILE;
 use plaindb_core::index::Indexes;
 use plaindb_core::snapshot::{CollectionSnapshot, FileEntry, Outcome};
 use plaindb_core::testgen::{COLLECTION, DB, build_store};
-use plaindb_core::{CollectionMeta, Doc, Format, IndexSpec, Query, Store};
+use plaindb_core::{CollectionMeta, Doc, Format, IndexSpec, Query, Store, discard_index_cache};
 use rpds::RedBlackTreeMapSync;
 use serde_json::json;
 
@@ -137,7 +135,7 @@ fn mib(bytes: u64) -> String {
 
 fn profile(root: &Path, mode: &str, output: &Path) {
     if mode == "cold" {
-        let _ = fs::remove_file(root.join(".plaindb").join(CACHE_FILE));
+        discard_index_cache(root);
     }
     let profiler = dhat::Profiler::builder().file_name(output).build();
     let store = Store::open(root).expect("open");

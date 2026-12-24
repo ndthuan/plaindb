@@ -15,12 +15,12 @@ use crate::error::{Error, ErrorCode, Result};
 use crate::index::Indexes;
 use crate::journal::{self, JOURNAL_FILE};
 use crate::lock::ReadLock;
-use crate::names::validate_id;
+use crate::names::{validate_collection_name, validate_db_name, validate_id};
 use crate::snapshot::{
     CaseFolding, CollectionSnapshot, DbSnapshot, DocEntry, FileEntry, Invalid, Outcome, Snapshot,
     Unreadable,
 };
-use crate::store::{DB_FILE, META_FILE, STATE_DIR, child_directories};
+use crate::store::{DB_FILE, META_FILE, STATE_DIR, child_directories_where};
 use crate::txlog::{FileStamp, file_stamp};
 use crate::version::version_of;
 
@@ -34,6 +34,44 @@ pub(crate) const UNREADABLE_REASON: &str = "unreadable";
 pub(crate) const TOO_LARGE_REASON: &str = "too_large";
 pub(crate) const LISTED_SKIPPED: usize = 10;
 const DOCUMENT_EXTENSIONS: [&str; 5] = ["json", "yaml", "yml", "md", "markdown"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Whole,
+    Collection { db: String, collection: String },
+}
+
+impl Scope {
+    pub(crate) fn collection(db: &str, collection: &str) -> Self {
+        Self::Collection {
+            db: db.to_owned(),
+            collection: collection.to_owned(),
+        }
+    }
+
+    fn takes_db(&self, name: &str) -> bool {
+        match self {
+            Self::Whole => true,
+            Self::Collection { db, .. } => db == name,
+        }
+    }
+
+    pub(crate) fn takes(&self, db_name: &str, name: &str) -> bool {
+        match self {
+            Self::Whole => true,
+            Self::Collection { db, collection } => db == db_name && collection == name,
+        }
+    }
+
+    pub(crate) fn has_valid_names(&self) -> bool {
+        match self {
+            Self::Whole => true,
+            Self::Collection { db, collection } => {
+                validate_db_name(db).is_ok() && validate_collection_name(collection).is_ok()
+            }
+        }
+    }
+}
 
 fn size_limit(root: &Path) -> u64 {
     crate::store::read_config(root)
@@ -185,11 +223,17 @@ fn unreadable(db: &str, collection: &str, path: &Path, error: &Error) -> Option<
 }
 
 pub fn rescan(root: &Path, prev: &Snapshot) -> Result<Snapshot> {
+    rescan_within(root, prev, &Scope::Whole)
+}
+
+pub(crate) fn rescan_within(root: &Path, prev: &Snapshot, scope: &Scope) -> Result<Snapshot> {
     let generation = read_generation(root)?;
     let limit = size_limit(root);
     let mut dbs = RedBlackTreeMapSync::new_sync();
     let mut refused = Vec::new();
-    for db in child_directories(root, DB_FILE, crate::names::validate_db_name)? {
+    for db in child_directories_where(root, DB_FILE, |name| {
+        validate_db_name(name).is_ok() && scope.takes_db(name)
+    })? {
         let db_file = root.join(&db).join(DB_FILE);
         if let Err(error) = check_db_file(&db_file) {
             refused.push(unreadable(&db, "", &db_file, &error).ok_or(error)?);
@@ -197,11 +241,9 @@ pub fn rescan(root: &Path, prev: &Snapshot) -> Result<Snapshot> {
         }
         let prev_db = prev.dbs.get(&db);
         let mut collections = RedBlackTreeMapSync::new_sync();
-        for collection in child_directories(
-            &root.join(&db),
-            META_FILE,
-            crate::names::validate_collection_name,
-        )? {
+        for collection in child_directories_where(&root.join(&db), META_FILE, |name| {
+            validate_collection_name(name).is_ok() && scope.takes(&db, name)
+        })? {
             let prev_collection = prev_db.and_then(|entry| entry.collections.get(&collection));
             let dir = root.join(&db).join(&collection);
             match scan_collection(&dir, prev_collection, limit) {
@@ -442,6 +484,7 @@ fn scan_collection(
         if name.starts_with('.') || name == META_FILE {
             continue;
         }
+        crate::hooks::entry_examined();
         let path = entry.path();
         let stem = name.strip_suffix(&suffix);
         let file_type = match entry.file_type() {

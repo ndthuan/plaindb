@@ -187,7 +187,24 @@ pub fn build_store(
     if with_indexes {
         store.set_indexes(DB, COLLECTION, indexes())?;
     }
-    let dir = store.collection_dir(DB, COLLECTION)?;
+    write_documents(&store.collection_dir(DB, COLLECTION)?, format, count, seed)?;
+    store.rescan()?;
+    Ok(store)
+}
+
+pub fn add_collection(
+    root: &Path,
+    name: &str,
+    format: Format,
+    count: usize,
+    seed: u64,
+) -> Result<()> {
+    let store = Store::open(root)?;
+    store.create_collection(DB, name, format)?;
+    write_documents(&store.collection_dir(DB, name)?, format, count, seed)
+}
+
+fn write_documents(dir: &Path, format: Format, count: usize, seed: u64) -> Result<()> {
     let codec = codec_for(format);
     for index in 0..count {
         let mut doc = document(format, seed, index);
@@ -200,6 +217,5 @@ pub fn build_store(
             codec.encode(&doc)?,
         )?;
     }
-    store.rescan()?;
-    Ok(store)
+    Ok(())
 }

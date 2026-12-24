@@ -4,6 +4,11 @@ All notable changes to plaindb are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- `find`, `count`, `distinct`, `collection schema get` and `index list` load only the collection they name, so their time no longer grows with the rest of the store, and a broken file elsewhere in the store no longer fails them.
+- The index cache is kept per collection under `.plaindb/index-cache/`. The first open after an upgrade reads every file again and removes the earlier cache files.
+
 ## [0.1.0] - 2026-12-05
 
 First release.

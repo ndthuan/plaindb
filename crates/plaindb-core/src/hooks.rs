@@ -51,6 +51,18 @@ mod enabled {
     }
 
     thread_local! {
+        static ENTRIES_EXAMINED: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn entry_examined() {
+        ENTRIES_EXAMINED.with(|count| count.set(count.get() + 1));
+    }
+
+    pub fn examined_entry_count() -> u64 {
+        ENTRIES_EXAMINED.with(Cell::get)
+    }
+
+    thread_local! {
         static DIR_FSYNCS: Cell<u64> = const { Cell::new(0) };
     }
 
@@ -141,6 +153,8 @@ mod enabled {
 
     pub(crate) fn parallel_items(_items: usize) {}
 
+    pub(crate) fn entry_examined() {}
+
     #[cfg(not(target_vendor = "apple"))]
     pub(crate) fn dir_fsync() {}
 
@@ -169,7 +183,9 @@ mod enabled {
 pub(crate) use enabled::dir_fsync;
 pub(crate) use enabled::{
     after_files, after_git_commit, after_journal, before_git_commit, before_journal, boot_id,
-    during_checkpoint, full_flush, git_program, parallel_items, skip_flush,
+    during_checkpoint, entry_examined, full_flush, git_program, parallel_items, skip_flush,
 };
 #[cfg(feature = "test-hooks")]
-pub use enabled::{dir_fsync_count, full_flush_count, parallel_item_count, set_git_program};
+pub use enabled::{
+    dir_fsync_count, examined_entry_count, full_flush_count, parallel_item_count, set_git_program,
+};

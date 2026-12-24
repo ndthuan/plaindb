@@ -343,7 +343,7 @@ fn indexes_match_a_scan_through_deletes_and_reinserts() {
     store = Store::open(dir.path()).unwrap();
     compare_with_scan(&store, &model, 100);
     drop(store);
-    fs::remove_file(dir.path().join(".plaindb").join("index-cache.bin")).unwrap();
+    plaindb_core::discard_index_cache(dir.path());
     store = Store::open(dir.path()).unwrap();
     compare_with_scan(&store, &model, 100);
 }

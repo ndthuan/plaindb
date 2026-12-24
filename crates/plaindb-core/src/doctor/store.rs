@@ -9,7 +9,7 @@ use crate::config::{SETTING_KEYS, STORE_FORMAT, StoreConfig};
 use crate::journal;
 use crate::lock::LOCK_FILE;
 use crate::scan;
-use crate::snapshot::{Outcome, Snapshot};
+use crate::snapshot::{CollectionSnapshot, Outcome, Snapshot};
 use crate::store::STATE_DIR;
 
 const LISTED: usize = 10;
@@ -257,21 +257,28 @@ fn problem_check(id: &'static str, found: &[String], what: &str, fix: &str) -> C
         .with_fix(fix)
 }
 
-fn stamps(snapshot: &Snapshot) -> Vec<(String, u64, i128, u64)> {
-    let mut stamps = Vec::new();
-    for (db, db_snapshot) in snapshot.dbs.iter() {
-        for (collection, collection_snapshot) in db_snapshot.collections.iter() {
-            for (name, entry) in collection_snapshot.files.iter() {
-                stamps.push((
-                    format!("{db}/{collection}/{name}"),
-                    entry.size,
-                    entry.mtime_ns,
-                    entry.inode,
-                ));
-            }
-        }
-    }
-    stamps
+fn same_stamps(cached: &CollectionSnapshot, fresh: &CollectionSnapshot) -> bool {
+    cached.files.size() == fresh.files.size()
+        && cached.files.iter().zip(fresh.files.iter()).all(
+            |((cached_name, known), (fresh_name, found))| {
+                cached_name == fresh_name
+                    && known.size == found.size
+                    && known.mtime_ns == found.mtime_ns
+                    && known.inode == found.inode
+            },
+        )
+}
+
+fn in_step(cached: &Snapshot, fresh: &Snapshot) -> bool {
+    cached.dbs.iter().all(|(db, cached_db)| {
+        cached_db.collections.iter().all(|(name, collection)| {
+            fresh
+                .dbs
+                .get(db)
+                .and_then(|fresh_db| fresh_db.collections.get(name))
+                .is_some_and(|found| same_stamps(collection, found))
+        })
+    })
 }
 
 fn cache_check(root: &Path, fresh: &Snapshot) -> Check {
@@ -289,7 +296,7 @@ fn cache_check(root: &Path, fresh: &Snapshot) -> Check {
         )
         .with_details(json!({ "present": true, "usable": false }))
         .with_fix("plaindb reindex"),
-        CacheRead::Usable(cached) if stamps(&cached) == stamps(fresh) => Check::ok(
+        CacheRead::Usable(cached) if in_step(&cached, fresh) => Check::ok(
             Group::Store,
             "index_cache",
             "the index cache matches the files",

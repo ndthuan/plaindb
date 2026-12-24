@@ -1058,16 +1058,23 @@ async fn a_file_over_one_mebibyte_is_not_sent_in_a_reply() {
 }
 
 fn cache_bytes(store: &Path) -> Vec<u8> {
-    let mut bytes = fs::read(store.join(".plaindb/index-cache.bin")).expect("the cache exists");
-    bytes.extend(fs::read(store.join(".plaindb/index-cache.changes")).unwrap_or_default());
+    let mut bytes =
+        fs::read(store.join(".plaindb/index-cache/app/notes.bin")).expect("the cache exists");
+    bytes
+        .extend(fs::read(store.join(".plaindb/index-cache/app/notes.changes")).unwrap_or_default());
     bytes
 }
 
 #[tokio::test]
 async fn the_server_keeps_one_open_store_between_calls() {
     let (_dir, store) = new_store();
+    for args in [
+        &["db", "create", "app"][..],
+        &["collection", "create", "app", "notes", "--format", "md"],
+    ] {
+        assert_eq!(cli(&store, args)["ok"], true, "{args:?}");
+    }
     let session = start(&store, &[]).await;
-    prepare(&session).await;
     let before = cache_bytes(&store);
     succeed(
         &session,

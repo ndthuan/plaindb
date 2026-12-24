@@ -40,6 +40,7 @@ const TABLE: &[Row] = &[
         tests: &[
             "multiprocess::every_read_during_a_transaction_sees_all_of_it_or_none",
             "multiprocess::a_store_whose_lock_cannot_be_opened_is_read_through_a_checked_scan",
+            "one_collection::a_read_of_one_collection_during_a_transaction_sees_all_of_it_or_none",
         ],
     },
     Row {

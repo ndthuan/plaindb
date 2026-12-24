@@ -584,7 +584,7 @@ fn the_files_directory_is_never_a_document() {
     store.rescan().unwrap();
     assert_eq!(store.list_ids("main", "notes").unwrap(), vec!["n1"]);
     drop(store);
-    fs::remove_file(temp.path().join(".plaindb/index-cache.bin")).ok();
+    plaindb_core::discard_index_cache(temp.path());
     let store = Store::open(temp.path()).unwrap();
     assert_eq!(store.list_ids("main", "notes").unwrap(), vec!["n1"]);
     let status = store.status().unwrap();
@@ -660,7 +660,7 @@ fn a_strict_schema_does_not_see_the_files_field() {
         .apply(Tx::new(vec![attach("notes", "n1", "a.png", b"png")]))
         .unwrap();
     drop(store);
-    fs::remove_file(temp.path().join(".plaindb/index-cache.bin")).ok();
+    plaindb_core::discard_index_cache(temp.path());
     let store = Store::open(temp.path()).unwrap();
     assert!(store.status().unwrap().invalid.is_empty());
     assert!(files_field(&store, "n1").is_some());

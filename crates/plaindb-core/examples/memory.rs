@@ -118,7 +118,7 @@ fn rewrite(store: &Store, format: Format, count: usize) {
 }
 
 fn open_cold(root: &Path) {
-    let _ = fs::remove_file(root.join(".plaindb").join("index-cache.bin"));
+    plaindb_core::discard_index_cache(root);
     let store = Store::open(root).expect("open");
     println!("{}", peak_resident_bytes());
     drop(store);

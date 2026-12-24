@@ -1,15 +1,15 @@
-use std::fs;
 use std::hint::black_box;
-use std::path::Path;
 use std::time::Duration;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use plaindb_core::testgen::{COLLECTION, DB, build_store};
-use plaindb_core::{Format, Query, Store};
+use plaindb_core::testgen::{COLLECTION, DB, add_collection, build_store};
+use plaindb_core::{Format, Query, Store, discard_index_cache};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const COUNT: usize = 10_000;
+const SMALL: usize = 1_000;
+const BESIDE: usize = 100_000;
 const SEED: u64 = 7;
 
 fn query(filter: Value) -> Query {
@@ -22,10 +22,6 @@ fn query(filter: Value) -> Query {
     }
 }
 
-fn forget_cache(root: &Path) {
-    let _ = fs::remove_file(root.join(".plaindb").join("index-cache.bin"));
-}
-
 fn bench_format(criterion: &mut Criterion, name: &str, format: Format) {
     let dir = TempDir::new().expect("temp dir");
     drop(build_store(dir.path(), format, COUNT, SEED, true).expect("build"));
@@ -35,7 +31,7 @@ fn bench_format(criterion: &mut Criterion, name: &str, format: Format) {
 
     group.bench_function("open_cold", |bencher| {
         bencher.iter_batched(
-            || forget_cache(dir.path()),
+            || discard_index_cache(dir.path()),
             |()| black_box(Store::open(dir.path()).expect("open")),
             BatchSize::PerIteration,
         );
@@ -92,7 +88,25 @@ fn bench_format(criterion: &mut Criterion, name: &str, format: Format) {
     group.finish();
 }
 
+fn bench_one_collection(criterion: &mut Criterion) {
+    let dir = TempDir::new().expect("temp dir");
+    drop(build_store(dir.path(), Format::Json, SMALL, SEED, true).expect("build"));
+    let open = || {
+        let store =
+            Store::open_collection_reader(dir.path(), DB, COLLECTION).expect("open one collection");
+        black_box(store.count(DB, COLLECTION, &Value::Null).expect("count"))
+    };
+    let mut group = criterion.benchmark_group("one_collection");
+    group.sample_size(20);
+    open();
+    group.bench_function("open_alone", |bencher| bencher.iter(open));
+    add_collection(dir.path(), "beside", Format::Json, BESIDE, SEED).expect("build");
+    group.bench_function("open_beside_100000", |bencher| bencher.iter(open));
+    group.finish();
+}
+
 fn benches(criterion: &mut Criterion) {
+    bench_one_collection(criterion);
     bench_format(criterion, "json", Format::Json);
     bench_format(criterion, "yaml", Format::Yaml);
     bench_format(criterion, "md", Format::Md);
