@@ -8,6 +8,13 @@ All notable changes to plaindb are listed here. The format follows [Keep a Chang
 
 - `find`, `count`, `distinct`, `collection schema get` and `index list` load only the collection they name, so their time no longer grows with the rest of the store, and a broken file elsewhere in the store no longer fails them.
 - The index cache is kept per collection under `.plaindb/index-cache/`. The first open after an upgrade reads every file again and removes the earlier cache files.
+- A backlog of more than 200 commits is pushed in steps, each a fast-forward that stays on the remote when a later one fails. A step that takes too long is tried again smaller, and each step that lands ends the wait after earlier failures.
+- A background push is no longer cut off after 10 seconds. A write with `push` set to `on-commit` still waits at most 10 seconds, sends one step of a backlog, and reports `deferred` while its own commit is not on the remote yet.
+
+### Fixed
+
+- A store whose waiting commits took longer to push than the time limit never caught up and fell further behind.
+- A push that was cut off on this side but landed on the remote, or a missing or stale remote-tracking ref, corrects itself on the next push, so `unpushed` is right again.
 
 ## [0.1.0] - 2026-12-05
 

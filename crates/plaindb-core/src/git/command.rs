@@ -38,6 +38,7 @@ pub(crate) struct Binary {
 
 pub(crate) struct GitRun {
     pub success: bool,
+    pub timed_out: bool,
     pub stdout: String,
     pub stderr: String,
 }
@@ -214,6 +215,7 @@ pub(crate) fn run_git(root: &Path, args: &[&str], timeout: Duration) -> std::io:
             let drained = Instant::now() + PIPE_GRACE;
             return Ok(GitRun {
                 success: status.success(),
+                timed_out: false,
                 stdout: stdout.finish(drained),
                 stderr: stderr.finish(drained),
             });
@@ -226,6 +228,7 @@ pub(crate) fn run_git(root: &Path, args: &[&str], timeout: Duration) -> std::io:
             stderr.finish(drained);
             return Ok(GitRun {
                 success: false,
+                timed_out: true,
                 stdout: String::new(),
                 stderr: "the git command timed out".to_owned(),
             });

@@ -81,6 +81,8 @@ const TABLE: &[Row] = &[
         tests: &[
             "git_push::a_remote_that_is_ahead_is_never_overwritten",
             "git_push::a_remote_with_unrelated_history_is_refused",
+            "git_backlog::a_backlog_is_pushed_in_bounded_fast_forwards",
+            "git_backlog::a_remote_that_gets_ahead_during_a_backlog_stops_the_push",
         ],
     },
 ];

@@ -6,6 +6,8 @@ mod enabled {
     use std::sync::{Mutex, PoisonError};
     use std::time::Duration;
 
+    use crate::git::PushLimits;
+
     static GIT_PROGRAMS: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
 
     pub fn set_git_program(root: &Path, program: Option<String>) {
@@ -23,6 +25,24 @@ mod enabled {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .and_then(|programs| programs.get(root).cloned())
+    }
+
+    static PUSH_LIMITS: Mutex<Option<HashMap<PathBuf, PushLimits>>> = Mutex::new(None);
+
+    pub fn set_push_limits(root: &Path, limits: PushLimits) {
+        PUSH_LIMITS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(HashMap::new)
+            .insert(root.to_path_buf(), limits);
+    }
+
+    pub(crate) fn push_limits(root: &Path) -> Option<PushLimits> {
+        PUSH_LIMITS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|limits| limits.get(root).copied())
     }
 
     thread_local! {
@@ -149,6 +169,10 @@ mod enabled {
         None
     }
 
+    pub(crate) fn push_limits(_root: &std::path::Path) -> Option<crate::git::PushLimits> {
+        None
+    }
+
     pub(crate) fn full_flush() {}
 
     pub(crate) fn parallel_items(_items: usize) {}
@@ -183,9 +207,11 @@ mod enabled {
 pub(crate) use enabled::dir_fsync;
 pub(crate) use enabled::{
     after_files, after_git_commit, after_journal, before_git_commit, before_journal, boot_id,
-    during_checkpoint, entry_examined, full_flush, git_program, parallel_items, skip_flush,
+    during_checkpoint, entry_examined, full_flush, git_program, parallel_items, push_limits,
+    skip_flush,
 };
 #[cfg(feature = "test-hooks")]
 pub use enabled::{
     dir_fsync_count, examined_entry_count, full_flush_count, parallel_item_count, set_git_program,
+    set_push_limits,
 };
