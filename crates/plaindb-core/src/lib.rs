@@ -55,6 +55,8 @@ pub use config::{
 };
 pub use doctor::{Check, CheckStatus, DoctorOptions, Group, Report, inspect};
 pub use error::{AtPath, Error, ErrorCode, Result};
+#[cfg(feature = "test-hooks")]
+pub use git::PushLimits;
 pub use git::{
     AFTER_WRITE_FLAG, At, CommitId, DEFAULT_HISTORY_LIMIT, GIT_BINARY_ENV, GcOutcome, GcReport,
     GitStatus, HistoryEntry, PushOutcome, push_in_background, set_push_program,
@@ -62,6 +64,7 @@ pub use git::{
 #[cfg(feature = "test-hooks")]
 pub use hooks::{
     dir_fsync_count, examined_entry_count, full_flush_count, parallel_item_count, set_git_program,
+    set_push_limits,
 };
 pub use jiff::Timestamp;
 pub use jsontext::parse_unique;
